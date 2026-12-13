@@ -99,7 +99,7 @@ export const getLibraryInstanceSelectionKey = ({ instanceId, groupId }: LibraryI
 export type { InstanceCard }
 
 type InstanceContextMenu = {
-	open: (event: MouseEvent, options: ButtonMenuOption[]) => void
+	open: (event: MouseEvent, options: ButtonMenuOption[] | (() => ButtonMenuOption[])) => void
 }
 
 const libraryDebug = useDebugLogger('Library')
@@ -389,7 +389,7 @@ function createLibraryState(instances: Ref<GameInstance[]>) {
 	)
 
 	const allLibraryInstances = computed<LibraryInstance[]>(() => [
-		...instances.value,
+		...instances.value.filter((instance) => !instance.launch_blocked),
 		...uninstalledSharedInstances.value,
 	])
 
@@ -1217,7 +1217,13 @@ function createLibraryState(instances: Ref<GameInstance[]>) {
 			instanceGroupId !== FAVORITES_GROUP_ID
 				? instanceGroupId
 				: null
-		instanceOptions.value?.open(event, getInstanceOptions(item, { removeFromGroupId }))
+		instanceOptions.value?.open(event, () =>
+			getInstanceOptions(item, {
+				removeFromGroupId,
+				includeFavorites: true,
+				includeHide: true,
+			}),
+		)
 	}
 
 	const handleUninstalledSharedInstanceContextMenu = (

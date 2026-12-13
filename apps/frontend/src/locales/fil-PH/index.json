@@ -1568,9 +1568,6 @@
   "layout.action.review-projects": {
     "message": "Suriin ang proyekto"
   },
-  "layout.action.tech-review": {
-    "message": "Tech review"
-  },
   "layout.avatar.alt": {
     "message": "Iyong avatar"
   },
@@ -1786,9 +1783,6 @@
   },
   "moderation.page.reports": {
     "message": "Mga Sumbong"
-  },
-  "moderation.page.technicalReview": {
-    "message": "Tech review"
   },
   "modpack-scan-modal.failed": {
     "message": "Nabigo"
@@ -2609,9 +2603,6 @@
   "scopes.userRead.label": {
     "message": "Pagbasa ng datos ng tagagamit"
   },
-  "scopes.userReadEmail.description": {
-    "message": "Pagbasa ng iyong email"
-  },
   "scopes.userReadEmail.label": {
     "message": "Pagbasa ng email ng tagagamit"
   },
@@ -2866,9 +2857,6 @@
   },
   "settings.billing.payment_method.action.add": {
     "message": "Magdagdag ng paraan ng pagbabayad"
-  },
-  "settings.billing.payment_method.action.history": {
-    "message": "Tingnan ang mga nagdaang pagbabago"
   },
   "settings.billing.payment_method.action.primary": {
     "message": "Gawing pangunahin"

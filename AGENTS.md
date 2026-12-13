@@ -7,7 +7,7 @@ This is the Modrinth monorepo — it contains all Modrinth projects, both fronte
 - **Monorepo tooling:** [Turborepo](https://turbo.build/) (`turbo.jsonc`) + [pnpm workspaces](https://pnpm.io/workspaces) (`pnpm-workspace.yaml`)
 - **Frontend:** Vue 3 / Nuxt 3, Tailwind CSS v3
 - **Backend:** Rust (Labrinth API), Postgres, Clickhouse
-- **Indentation:** Use TAB everywhere, never spaces
+- **Indentation:** follow what `.editorconfig` says; tabs for frontend, spaces for backend
 
 ### Apps (`apps/`)
 
@@ -58,6 +58,8 @@ The website and app `prepr` commands
 - **App:** `pnpm app:dev` (copy `.env` template in `packages/app-lib/` first)
 - **Storybook (packages/ui):** `pnpm storybook`
 
+Do not run Storybook or launch the frontend unless explicitly asked to.
+
 ## Project-Specific Instructions
 
 Each project may have its own file with detailed instructions:
@@ -79,6 +81,7 @@ Task-specific instructions live in `.agents/skills/<name>/SKILL.md`. When a task
 - `api-module` — adding an endpoint module to `packages/api-client`
 - `i18n-pass` — localizing hard-coded strings
 - `review-changelog` — reviewing a `packages/blog/changelog.ts` entry
+- `options-syncing-update` — updating the game options sync catalog for a new Minecraft version
 
 ## Working on Tasks
 

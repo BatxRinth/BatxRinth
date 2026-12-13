@@ -28,9 +28,11 @@
 							<PageHeaderMetadata>
 								<PageHeaderMetadataItem>
 									{{
-										formatMessage(messages.editingProject, {
-											projectType: projectTypeDisplay.toLowerCase(),
-										})
+										project.project_type === 'project' && !isServerProject
+											? formatMessage(messages.editingGenericProject)
+											: formatMessage(messages.editingProject, {
+													projectType: projectTypeDisplay.toLowerCase(),
+												})
 									}}
 								</PageHeaderMetadataItem>
 								<PageHeaderMetadataItem>
@@ -135,6 +137,7 @@
 							:project-v3="projectV3"
 							:versions="versions ?? undefined"
 							:current-member="currentMember"
+							:can-bypass-validation="isStaff(auth.user)"
 							:collapsed="collapsedChecklist"
 							:route-name="route.name"
 							:tags="tags"
@@ -149,7 +152,7 @@
 						v-if="projectV3Loaded"
 						:project="project"
 						:project-v3="projectV3"
-						:show-status-badge="!!currentMember || projectV3.status !== 'approved'"
+						:status-badge="projectStatusBadge"
 						@category="(category) => router.push(`${projectSearchUrl}?f=categories:${category}`)"
 					>
 						<template #actions>
@@ -451,6 +454,7 @@
 						<nuxt-link
 							to="/news/article/new-environments"
 							target="_blank"
+							rel="nofollow"
 							class="mt-1 block w-fit font-semibold text-orange hover:underline"
 						>
 							{{ formatMessage(messages.environmentMigrationLink) }}
@@ -474,6 +478,13 @@
 				</div>
 
 				<div class="normal-page__sidebar">
+					<GameAwardsNomineeCard
+						v-if="gameAwardsNominee"
+						v-bind="gameAwardsNominee"
+						:dismissed="flags.hideGameAwardsVotingDetails"
+						:class="isProjectDescriptionPage ? 'max-lg:hidden' : undefined"
+						@dismiss="dismissGameAwardsVotingDetails"
+					/>
 					<ProjectSidebarServerInfo
 						v-if="isServerProject"
 						:loading="!serverDataLoaded"
@@ -484,7 +495,7 @@
 						:supported-versions="serverSupportedVersions"
 						:loaders="serverModpackLoaders"
 						:status-online="projectV3?.minecraft_java_server?.ping?.data != null"
-						class="card flex-card"
+						class="card flex-card card-shadow"
 					/>
 					<ProjectSidebarCompatibility
 						v-if="
@@ -493,23 +504,23 @@
 						:project="project"
 						:tags="tags"
 						:project-v3="projectV3"
-						class="card flex-card"
+						class="card flex-card card-shadow"
 					/>
 					<AdPlaceholder v-if="!auth.user && tags.approvedStatuses.includes(projectV3.status)" />
 					<ProjectSidebarLinks
 						:project="project"
 						:project-v3="projectV3"
 						:link-target="$external()"
-						class="card flex-card"
+						class="card flex-card card-shadow"
 					/>
-					<ProjectSidebarTags :project="project" class="card flex-card" />
+					<ProjectSidebarTags :project="project" class="card flex-card card-shadow" />
 					<ProjectSidebarCreators
 						:organization="organization"
 						:members="members"
 						:loading="creatorsLoading"
 						:org-link="(slug) => `/organization/${slug}`"
 						:user-link="(username) => `/user/${username}`"
-						class="card flex-card"
+						class="card flex-card card-shadow"
 					>
 						<template v-if="showCreatorStats" #organization-details>
 							<ProjectStatusStats
@@ -531,12 +542,19 @@
 						:link-target="$external()"
 						:hide-license="isServerProject"
 						:show-followers="isServerProject"
-						class="card flex-card"
+						class="card flex-card card-shadow"
 					/>
 				</div>
 
 				<div class="normal-page__content">
 					<NavTabs :links="navLinks" replace page-nav />
+					<GameAwardsNomineeCard
+						v-if="gameAwardsNominee && isProjectDescriptionPage"
+						v-bind="gameAwardsNominee"
+						:dismissed="flags.hideGameAwardsVotingDetails"
+						class="lg:hidden"
+						@dismiss="dismissGameAwardsVotingDetails"
+					/>
 					<NuxtPage @on-download="triggerDownloadAnimation" @delete-version="deleteVersion" />
 				</div>
 			</div>
@@ -549,6 +567,7 @@
 </template>
 
 <script setup>
+import { getApiErrorMessage } from '@modrinth/api-client'
 import {
 	ChartIcon,
 	ClipboardCopyIcon,
@@ -563,7 +582,6 @@ import {
 	PlayIcon,
 	ReportIcon,
 	ScaleIcon,
-	ScanEyeIcon,
 	SearchIcon,
 	ServerPlusIcon,
 	SettingsIcon,
@@ -581,7 +599,9 @@ import {
 	defineMessages,
 	formatDependencyProjectFilterOption,
 	formatProjectTypeSentence,
+	GameAwardsNomineeCard,
 	getActiveDisclosures,
+	getGameAwardsNominee,
 	IconButton,
 	injectModrinthClient,
 	injectNotificationManager,
@@ -627,6 +647,7 @@ import ProjectCollectionSaveButton from '~/components/ui/ProjectCollectionSaveBu
 import ProjectDownloadModal from '~/components/ui/ProjectDownloadModal/index.vue'
 import ProjectMemberHeader from '~/components/ui/ProjectMemberHeader.vue'
 import { getSignInRouteObj } from '~/composables/auth.ts'
+import { promptAuth } from '~/composables/auth-modal.ts'
 import { useCreatorProjectStats } from '~/composables/creator-project-stats'
 import { saveFeatureFlags } from '~/composables/featureFlags.ts'
 import { useProjectLinkValidation } from '~/composables/link-network-validation'
@@ -868,7 +889,7 @@ const messages = defineMessages({
 	},
 	openInModview: {
 		id: 'project.actions.open-in-modview',
-		defaultMessage: 'Open in modview',
+		defaultMessage: 'Modview',
 	},
 	viewDependents: {
 		id: 'project.actions.view-dependents',
@@ -934,6 +955,10 @@ const messages = defineMessages({
 	editingProject: {
 		id: 'project.settings.editing-project',
 		defaultMessage: 'Editing {projectType} project',
+	},
+	editingGenericProject: {
+		id: 'project.settings.editing-generic-project',
+		defaultMessage: 'Editing project',
 	},
 })
 
@@ -1026,6 +1051,14 @@ const project = computed(() => {
 		),
 	}
 })
+
+const gameAwardsNominee = computed(() => getGameAwardsNominee(project.value))
+const isProjectDescriptionPage = computed(() => route.name === 'type-project')
+
+function dismissGameAwardsVotingDetails() {
+	flags.value.hideGameAwardsVotingDetails = true
+	saveFeatureFlags()
+}
 
 const routeProjectType = computed(() =>
 	Array.isArray(route.params.type) ? route.params.type[0] : route.params.type,
@@ -1389,11 +1422,7 @@ function mergeV3ProjectPatch(old, data) {
 }
 
 function addProjectMutationErrorNotification(error) {
-	const description =
-		error?.v1Error?.description ??
-		error?.responseData?.description ??
-		error?.data?.description ??
-		error?.message
+	const description = getApiErrorMessage(error)
 	const response = error?.responseData ?? error?.data ?? error?.v1Error
 	const isProjectValidationError =
 		Array.isArray(response?.details?.nags) || description === PROJECT_REVIEW_VALIDATION_ERROR
@@ -1747,6 +1776,30 @@ const currentMember = computed(() => {
 	return val
 })
 
+const projectStatusBadge = computed(() => {
+	const project = projectV3.value
+	if (!project) return
+	if (!project.in_review) {
+		return currentMember.value || project.status !== 'approved' ? project.status : undefined
+	}
+
+	const user = auth.value.user
+	if (
+		user &&
+		(isStaff(user) ||
+			[...allMembers.value, ...(organization.value?.members ?? [])].some(
+				(member) => member.accepted && member.user.id === user.id,
+			))
+	) {
+		return 'processing'
+	}
+
+	if (project.review_outcome === 'approved') {
+		return project.visibility === 'public' ? undefined : project.visibility
+	}
+	return project.review_outcome === 'never_reviewed' ? 'draft' : project.review_outcome
+})
+
 const {
 	data: projectValidationResponse,
 	isFetching: projectValidationLoading,
@@ -1979,7 +2032,7 @@ async function checkModpackArchives() {
 	} catch (error) {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: error?.data?.description ?? error?.message ?? String(error),
+			text: getApiErrorMessage(error),
 			type: 'error',
 		})
 	} finally {
@@ -2054,15 +2107,6 @@ const projectHeaderMoreActions = computed(() => {
 			shown: !!auth.value.user && isStaff,
 		},
 		{
-			id: 'tech-review',
-			label: 'Tech review',
-			icon: ScanEyeIcon,
-			type: 'link',
-			to: `/moderation/technical-review/${project.value?.id}`,
-			tone: 'orange',
-			shown: !!auth.value.user && isStaff,
-		},
-		{
 			id: 'moderation-modpack-rescan',
 			label: formatMessage(messages.rescanModpack),
 			icon: FolderSearchIcon,
@@ -2130,18 +2174,6 @@ function getDependentSearchTypes() {
 	return projectTypes.length > 0 ? projectTypes : ['mod']
 }
 
-const createCanonicalUrl = () =>
-	project.value ? `https://modrinth.com/project/${project.value.id}` : undefined
-
-useHead({
-	link: [
-		{
-			rel: 'canonical',
-			href: createCanonicalUrl,
-		},
-	],
-})
-
 if (!route.name.startsWith('type-project-settings')) {
 	useSeoMeta({
 		title: () => title.value,
@@ -2152,13 +2184,14 @@ if (!route.name.startsWith('type-project-settings')) {
 			project.value
 				? (project.value?.icon_url ?? 'https://cdn.modrinth.com/placeholder-square.png')
 				: 'https://cdn.modrinth.com/not-found.png',
-		ogUrl: createCanonicalUrl,
-		robots: () => (project.value?.status === 'approved' ? 'all' : 'noindex'),
+		robots: () => {
+			if (String(route.name ?? '').startsWith('type-project-moderation')) return 'noindex'
+			return project.value?.status === 'approved' ? 'all' : 'noindex'
+		},
 	})
 } else {
 	useSeoMeta({
 		robots: 'noindex',
-		ogUrl: createCanonicalUrl,
 	})
 }
 
@@ -2187,7 +2220,7 @@ function reportProjectFromHeader() {
 	if (auth.value.user) {
 		reportProject(project.value.id)
 	} else {
-		navigateTo(getSignInRouteObj(route, getReportPath('project', project.value.id)))
+		void promptAuth(getSignInRouteObj(route, getReportPath('project', project.value.id)))
 	}
 }
 
@@ -2207,7 +2240,8 @@ watch(
 async function setProcessing() {
 	if (
 		patchStatusMutation.isPending.value ||
-		!canSubmitProjectForReview(projectValidation.value, reviewSubmissionLoading.value) ||
+		(!isStaff(auth.value.user) &&
+			!canSubmitProjectForReview(projectValidation.value, reviewSubmissionLoading.value)) ||
 		(isRejected(project.value) && !canResubmitProjectForReview(thread.value))
 	) {
 		return false
@@ -2215,9 +2249,9 @@ async function setProcessing() {
 	reviewSubmissionPending.value = true
 	startLoading()
 	try {
-		const validation = await refreshProjectValidation()
+		const validation = isStaff(auth.value.user) ? null : await refreshProjectValidation()
 		if (
-			!canSubmitProjectForReview(validation, false) ||
+			(!isStaff(auth.value.user) && !canSubmitProjectForReview(validation, false)) ||
 			(isRejected(project.value) && !canResubmitProjectForReview(thread.value))
 		) {
 			return false

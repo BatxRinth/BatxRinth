@@ -35,6 +35,12 @@
   "nags.add-links.title": {
     "defaultMessage": "Dodaj zewnętrzne linki"
   },
+  "nags.add-summary.description": {
+    "defaultMessage": "Dodaj krótkie podsumowanie, które zwięźle opisze Twój projekt."
+  },
+  "nags.add-summary.title": {
+    "defaultMessage": "Dodaj podsumowanie"
+  },
   "nags.adjacent-headers.description": {
     "defaultMessage": "Nagłówki tego samego poziomu nie powinny znajdować się bezpośrednio obok siebie."
   },
@@ -235,6 +241,12 @@
   },
   "nags.moderator-feedback.title": {
     "defaultMessage": "Przejrzyj informacje zwrotne"
+  },
+  "nags.modpack-version-not-public.description": {
+    "defaultMessage": "Wybrana wersja paczki modów nie jest dostępna publicznie. Wybierz wersję, do której wszyscy gracze mają dostęp."
+  },
+  "nags.modpack-version-not-public.title": {
+    "defaultMessage": "Wybierz publicznie dostępną wersję paczki modów"
   },
   "nags.multiple-resolution-tags.description": {
     "defaultMessage": "Wybrano {count, plural, one {# tag rozdzielczości} few {# tagi rozdzielczości} many {# tagów rozdzielczości} other {# tagu rozdzielczości}} ({tags}). Paczki zasobów powinny zazwyczaj mieć tylko tag odpowiadający głównej rozdzielczości."

@@ -25,8 +25,7 @@ import { useRouter } from 'vue-router'
 
 import IconEditorModal from '@/components/ui/instance_settings/InstanceIconEditorModal.vue'
 import ConfirmDeleteInstanceModal from '@/components/ui/modal/ConfirmDeleteInstanceModal.vue'
-import { trackEvent } from '@/helpers/analytics'
-import { install_duplicate_instance } from '@/helpers/install'
+import { injectInstanceActions } from '@/features/instances/instance-actions/context'
 import { edit, edit_icon, getInstanceIconUrl, remove } from '@/helpers/instance'
 import type { GameInstance } from '@/helpers/types'
 
@@ -36,6 +35,7 @@ const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 const router = useRouter()
 const queryClient = useQueryClient()
+const { duplicateInstance: openDuplicateModal } = injectInstanceActions()
 
 const deleteConfirmModal = ref()
 const iconEditorModal = ref<InstanceType<typeof IconEditorModal> | null>(null)
@@ -54,6 +54,10 @@ const releaseChannelDisabledItems = computed<ReleaseChannel[]>(() =>
 )
 
 const installing = computed(() => instance.value.install_stage !== 'installed')
+const duplicateDisabledTooltip = computed(() => {
+	if (instance.value.quarantined) return formatMessage(messages.duplicateButtonTooltipLocked)
+	return installing.value ? formatMessage(messages.duplicateButtonTooltipInstalling) : null
+})
 
 watch(
 	() => [instance.value.id, instance.value.icon_path, instance.value.icon_config] as const,
@@ -63,12 +67,8 @@ watch(
 	},
 )
 
-async function duplicateInstance() {
-	await install_duplicate_instance(instance.value.id).catch(handleError)
-	trackEvent('InstanceDuplicate', {
-		loader: instance.value.loader,
-		game_version: instance.value.game_version,
-	})
+function duplicateInstance() {
+	openDuplicateModal(instance.value)
 }
 
 function formatReleaseChannelLabel(channel: ReleaseChannel) {
@@ -124,9 +124,7 @@ async function resetIcon() {
 		iconConfig.value = null
 	} catch (error) {
 		handleError(error)
-		return
 	}
-	trackEvent('InstanceRemoveIcon')
 }
 
 async function setIcon() {
@@ -135,7 +133,7 @@ async function setIcon() {
 		filters: [
 			{
 				name: 'Image',
-				extensions: ['png', 'jpeg', 'svg', 'webp', 'gif', 'jpg'],
+				extensions: ['png', 'jpeg', 'webp', 'gif', 'jpg'],
 			},
 		],
 	})
@@ -148,21 +146,16 @@ async function setIcon() {
 		iconConfig.value = null
 	} catch (error) {
 		handleError(error)
-		return
 	}
-
-	trackEvent('InstanceSetIcon')
 }
 
 function openIconEditor() {
 	iconEditorModal.value?.show()
-	trackEvent(iconConfig.value ? 'InstanceEditCreatedIcon' : 'InstanceCreateIcon')
 }
 
 function onGeneratedIconSaved(iconPath: string, config: IconConfig) {
 	icon.value = iconPath
 	iconConfig.value = config
-	trackEvent('InstanceSaveCreatedIcon')
 }
 
 const editInstanceObject = computed(() => ({
@@ -182,11 +175,6 @@ const removing = ref(false)
 async function removeInstance() {
 	removing.value = true
 	const path = instance.value.id
-
-	trackEvent('InstanceRemove', {
-		loader: instance.value.loader,
-		game_version: instance.value.game_version,
-	})
 
 	await router.push({ path: '/' })
 	await remove(path).catch(handleError)
@@ -227,7 +215,7 @@ const messages = defineMessages({
 	},
 	duplicateInstance: {
 		id: 'instance.settings.tabs.general.duplicate-instance',
-		defaultMessage: 'Duplicate instance',
+		defaultMessage: 'Duplicate',
 	},
 	duplicateInstanceDescription: {
 		id: 'instance.settings.tabs.general.duplicate-instance.description',
@@ -236,6 +224,10 @@ const messages = defineMessages({
 	duplicateButtonTooltipInstalling: {
 		id: 'instance.settings.tabs.general.duplicate-button.tooltip.installing',
 		defaultMessage: 'Cannot duplicate while installing.',
+	},
+	duplicateButtonTooltipLocked: {
+		id: 'instance.settings.tabs.general.duplicate-button.tooltip.locked',
+		defaultMessage: 'Locked instances cannot be duplicated.',
 	},
 	duplicateButton: {
 		id: 'instance.settings.tabs.general.duplicate-button',
@@ -382,9 +374,9 @@ const messages = defineMessages({
 					{{ formatMessage(messages.duplicateInstance) }}
 				</h2>
 				<Button
-					v-tooltip="installing ? formatMessage(messages.duplicateButtonTooltipInstalling) : null"
+					v-tooltip="duplicateDisabledTooltip"
 					aria-labelledby="duplicate-instance-label"
-					:disabled="installing"
+					:disabled="installing || instance.quarantined"
 					class="w-max"
 					@click="duplicateInstance"
 				>

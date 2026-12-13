@@ -52,6 +52,7 @@ pub async fn setup(db: &database::TemporaryDatabase) -> LabrinthConfig {
         .expect("Failed to create Gotenberg client");
     let kafka_client = actix_web::web::Data::new(
         crate::util::kafka::KafkaClientState::new()
+            .await
             .expect("Kafka connection failed"),
     );
 
@@ -63,6 +64,12 @@ pub async fn setup(db: &database::TemporaryDatabase) -> LabrinthConfig {
         crate::util::MinecraftMeta::new(minecraft_meta_db)
             .await
             .expect("Minecraft metadata initialization failed"),
+    );
+
+    let temporal_client = web::Data::new(
+        crate::util::temporal::TemporalClient::from_env()
+            .await
+            .expect("temporal connection failed"),
     );
 
     crate::app_setup(
@@ -78,6 +85,8 @@ pub async fn setup(db: &database::TemporaryDatabase) -> LabrinthConfig {
         email_queue,
         gotenberg_client,
         kafka_client,
+        temporal_client,
+        crate::env::Config::load().expect("failed to load configuration"),
         false,
     )
 }

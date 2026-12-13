@@ -24,6 +24,7 @@
 </template>
 
 <script setup lang="ts">
+import { getApiErrorMessage } from '@modrinth/api-client'
 import {
 	commonMessages,
 	defineMessages,
@@ -36,7 +37,7 @@ import { useQueryClient } from '@tanstack/vue-query'
 
 import CreateAccountView from '@/components/ui/auth/CreateAccount.vue'
 import LauncherOpening from '@/components/ui/auth/LauncherOpening.vue'
-import { rememberStoredAccount } from '@/composables/accounts.ts'
+import { rememberSessionCreated, rememberStoredAccount } from '@/composables/accounts.ts'
 import { promotePendingSignInOAuthProvider } from '@/composables/auth.ts'
 import {
 	createLauncherHandoff,
@@ -47,22 +48,7 @@ import {
 	type LauncherHandoff,
 } from '@/composables/launcher-auth.ts'
 
-interface ApiErrorShape {
-	data?: {
-		description?: string
-	}
-}
-
-const getErrorMessage = (error: unknown): string => {
-	const apiError = error as ApiErrorShape
-	if (typeof apiError?.data?.description === 'string') {
-		return apiError.data.description
-	}
-	if (error instanceof Error) {
-		return error.message
-	}
-	return String(error)
-}
+const getErrorMessage = (error: unknown): string => getApiErrorMessage(error)
 
 const client = injectModrinthClient()
 const queryClient = useQueryClient()
@@ -139,6 +125,7 @@ async function completeOAuthSignUp(accountConsent: boolean) {
 			app_session: isProtocolV2,
 		})
 
+		rememberSessionCreated(res.session, res.created)
 		await finishSignIn(res.session, res.app_session)
 	} catch (err) {
 		addNotification({
