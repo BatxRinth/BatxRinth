@@ -3,6 +3,7 @@
 		<div class="min-w-md flex max-w-md flex-col gap-3">
 			<RestrictedActionAlert
 				v-model="isRestricted"
+				class="shadow-none"
 				scope="COLLECTION_CREATE"
 				@navigate="modal.hide()"
 			/>
@@ -60,6 +61,7 @@
 	</NewModal>
 </template>
 <script setup>
+import { getApiErrorMessage } from '@modrinth/api-client'
 import { PlusIcon, XIcon } from '@modrinth/assets'
 import {
 	Button,
@@ -151,7 +153,7 @@ async function create() {
 	} catch (err) {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err?.data?.description || err?.message || err,
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	}

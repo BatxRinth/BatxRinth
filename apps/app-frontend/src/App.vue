@@ -68,7 +68,9 @@ import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 
+import { useAppZoom } from '@/app/runtime/use-app-zoom'
 import { useRouteLoading } from '@/app/runtime/use-route-loading'
+import { useSharedInstanceLockSync } from '@/app/runtime/use-shared-instance-lock-sync'
 import AppSidebar from '@/app/shell/sidebar/index.vue'
 import AppTitleBar from '@/app/shell/title-bar/index.vue'
 import { trackExternalFileDownload } from '@/components/ui/download-manager/external-file-downloads'
@@ -102,6 +104,8 @@ import {
 	createInstanceLaunchState,
 	provideInstanceLaunchState,
 } from '@/features/instances/launch-state'
+import { maxMemoryQueryOptions } from '@/features/java/queries'
+import SharedInstanceLockNotice from '@/features/library/shared-instances/shared-instance-lock-notice.vue'
 import SharedInstanceModals from '@/features/library/shared-instances/shared-instance-modals.vue'
 import { provideMinecraftAccounts } from '@/features/minecraft-accounts/context'
 import AppSettingsModal from '@/features/settings/app-settings-modal/index.vue'
@@ -116,7 +120,6 @@ import {
 	should_show_ads_consent_popup,
 	take_ads_window_hold,
 } from '@/helpers/ads.js'
-import { debugAnalytics, initAnalytics, trackEvent } from '@/helpers/analytics'
 import { check_reachable } from '@/helpers/auth.js'
 import { get_user, get_user_many, get_version } from '@/helpers/cache.js'
 import { gameSettingsQueryOptions } from '@/helpers/game-options'
@@ -127,7 +130,6 @@ import {
 	run,
 	set_global_synced_option,
 } from '@/helpers/instance'
-import { maxMemoryQueryOptions } from '@/helpers/jre.js'
 import {
 	get as getCreds,
 	getAll as getAllCreds,
@@ -280,6 +282,7 @@ const hostingIntercom = useHostingIntercom({
 const notificationManager = new AppNotificationManager()
 provideNotificationManager(notificationManager)
 const { handleError, addNotification } = notificationManager
+useAppZoom(handleError)
 
 useAppEvent(
 	'warning',
@@ -704,9 +707,9 @@ async function setupApp() {
 		native_decorations,
 		theme,
 		locale,
-		telemetry,
 		hide_nametag_skins_page,
 		advanced_rendering,
+		app_zoom,
 		toggle_sidebar,
 		sync_theme_across_devices,
 		sync_behavior_across_devices,
@@ -739,6 +742,7 @@ async function setupApp() {
 		await traceStartupStep('Apply startup locale', () => setLocale(locale))
 	}
 
+	appSettings.appZoom = app_zoom
 	Object.assign(appSettings.featureFlags, feature_flags)
 	isMaximized.value = await traceStartupStep('Read window maximized state', () =>
 		getCurrentWindow().isMaximized(),
@@ -795,12 +799,6 @@ async function setupApp() {
 		}),
 	)
 
-	if (telemetry) {
-		initAnalytics()
-		if (dev) debugAnalytics()
-		trackEvent('Launched', { version, dev })
-	}
-
 	const osType = await traceStartupStep('Read operating system type', async () => type())
 	if (osType === 'macos') {
 		document.getElementsByTagName('html')[0].classList.add('mac')
@@ -843,6 +841,7 @@ const {
 	onSuspensePending,
 	onSuspenseResolve,
 } = useRouteLoading({ stateInitialized, stateFailed })
+useSharedInstanceLockSync()
 provideLoadingState(loading)
 
 traceStartupStep('Initialize backend state', () => initialize_state(appEventChannel))
@@ -969,6 +968,7 @@ const addServerToInstanceModal = ref()
 const incompatibilityWarningModal = ref()
 const installToPlayModal = ref()
 const sharedInstanceInviteHandler = ref()
+const sharedInstanceLockNotice = ref()
 const updateToPlayModal = ref()
 
 const modrinthLoginModal = ref()
@@ -1146,7 +1146,7 @@ async function fetchCredentials() {
 			if (refreshId !== credentialsRefreshId) return
 
 			clearLiveNotifications()
-			await removeUser(creds.user_id).catch(handleError)
+			await removeUser(creds.user_id, true).catch(handleError)
 			if (refreshId !== credentialsRefreshId) return
 
 			credentials.value = null
@@ -1464,6 +1464,7 @@ function openServerInviteInviterProfile(inviterName) {
 async function handleLiveNotification(notification) {
 	if (!liveNotificationsEnabled || !notification?.body || notification.read) return
 	if (await sharedInstanceInviteHandler.value?.handleNotification(notification)) return
+	if (await sharedInstanceLockNotice.value?.handleNotification(notification)) return
 
 	if (notification.body.type === 'server_invite') {
 		if (displayedServerInviteNotifications.has(notification.id)) return
@@ -1503,6 +1504,7 @@ function clearLiveNotifications() {
 	displayedServerInviteNotifications.clear()
 	serverInvitePopupNotificationIds.clear()
 	sharedInstanceInviteHandler.value?.clearNotifications()
+	sharedInstanceLockNotice.value?.clearNotifications()
 }
 
 async function handleCommand(e) {
@@ -1517,20 +1519,17 @@ async function handleCommand(e) {
 				const splitPath = e.path.split(/[\\/]/)
 				const fileName = splitPath ? splitPath[splitPath.length - 1] : e.path
 				unknownPackWarningModal.value?.show(
-					() => install_create_modpack_instance(location).then(() => undefined),
+					() => install_create_modpack_instance(location),
 					fileName,
 					preview.externalFilesInModpack,
 				)
 			} else {
 				await install_create_modpack_instance(location).catch(handleError)
 			}
-			trackEvent('InstanceCreate', {
-				source: 'CreationModalFileDrop',
-			})
 		}
 	} else if (e.event === 'LaunchInstance') {
 		const instance = await getInstance(e.id).catch(handleError)
-		if (!instance || instance.quarantined) return
+		if (!instance || instance.launch_blocked) return
 
 		if (e.server) {
 			await start_join_server(e.id, e.server).catch(handleError)
@@ -2315,6 +2314,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	/>
 	<ServerPlayHandler ref="serverPlayHandler" />
 	<SharedInstanceInviteHandler ref="sharedInstanceInviteHandler" />
+	<SharedInstanceLockNotice ref="sharedInstanceLockNotice" />
 	<InstallToPlayModal ref="installToPlayModal" :show-external-warnings="false" />
 	<UpdateToPlayModal ref="updateToPlayModal" :show-external-warnings="false" />
 </template>

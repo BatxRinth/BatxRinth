@@ -278,7 +278,7 @@
 									label: formatMessage(commonMessages.reportButton),
 									tone: 'red',
 									action: () =>
-										auth.user ? reportVersion(version!.id) : navigateTo(signInRouteObj),
+										auth.user ? reportVersion(version!.id) : promptAuth(signInRouteObj),
 								},
 								{ type: 'divider', shown: flags.developerMode },
 								{
@@ -427,7 +427,7 @@
 						projectV3.project_types.includes('mod') ||
 						projectV3.project_types.includes('plugin')
 					"
-					class="mb-4 flex flex-col overflow-hidden rounded-2xl border-[1px] border-solid border-surface-4 bg-surface-2 p-0"
+					class="card-surface mb-4 flex flex-col overflow-hidden bg-surface-2 p-0"
 				>
 					<button
 						class="group m-0 flex w-full min-w-0 appearance-none items-center gap-3 rounded-2xl rounded-b-none bg-surface-3 p-4 text-left outline-offset-[-3px]"
@@ -518,7 +518,7 @@
 	</div>
 </template>
 <script setup lang="ts">
-import type { Labrinth } from '@modrinth/api-client'
+import { getApiErrorMessage, type Labrinth } from '@modrinth/api-client'
 import {
 	BoxIcon,
 	ChevronLeftIcon,
@@ -573,6 +573,7 @@ import { onServerPrefetch } from 'vue'
 import CreateProjectVersionModal from '~/components/ui/create-project-version/CreateProjectVersionModal.vue'
 import ProjectDownloadModal from '~/components/ui/ProjectDownloadModal/index.vue'
 import { getSignInRouteObj } from '~/composables/auth.ts'
+import { promptAuth } from '~/composables/auth-modal.ts'
 import { projectQueryOptions, STALE_TIME } from '~/composables/queries/project'
 import { versionQueryOptions } from '~/composables/queries/version'
 import { useVersionDownload } from '~/composables/version-download'
@@ -809,7 +810,7 @@ const primaryFile = computed(
 )
 
 const title = computed(() =>
-	version.value ? ` ${version.value.version_number} - ${project.value.title}` : undefined,
+	version.value ? `${version.value.version_number} - ${project.value.title}` : undefined,
 )
 
 const description = computed(() => {
@@ -889,7 +890,7 @@ const deleteVersionMutation = useMutation({
 	onError: (err: { data?: { description?: string } }) => {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data?.description ?? String(err),
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	},
@@ -954,7 +955,7 @@ const createDataPackVersionMutation = useMutation({
 	onError: (err: { data?: { description?: string } }) => {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data?.description ?? String(err),
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	},

@@ -3,7 +3,7 @@ use anyhow::Context;
 use dashmap::DashMap;
 use path_util::SafeRelativeUtf8UnixPathBuf;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_fs::FsExt;
@@ -46,7 +46,9 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             instance_get_dependencies_as_content_items,
             instance_get_linked_modpack_info,
             instance_get_linked_modpack_content,
+            instance_get_linked_modpack_content_counts,
             instance_get_optimal_jre_key,
+            instance_get_recommended_java_version,
             instance_get_full_path,
             instance_get_mod_full_path,
             instance_list_screenshots,
@@ -122,6 +124,8 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             instance_share_publish,
             instance_share_publish_support_details,
             instance_share_unlink,
+            instance_share_get_relink_preview,
+            instance_share_relink,
             instance_share_unpublish,
             instance_share_unpublish_remote,
             instance_share_leave_remote,
@@ -130,6 +134,8 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             instance_get_hidden_ids,
             instance_set_hidden,
             instance_share_dismiss_restored_notice,
+            instance_share_refresh_lock,
+            instance_share_refresh_locks,
             instance_export_mrpack,
             instance_get_pack_export_candidates,
         ])
@@ -154,6 +160,8 @@ pub struct Instance {
     pub link: Option<InstanceLink>,
     pub shared_instance: Option<SharedInstanceAttachment>,
     pub quarantined: bool,
+    pub launch_blocked: bool,
+    pub content_locked: bool,
     pub update_channel: ReleaseChannel,
     pub created: chrono::DateTime<chrono::Utc>,
     pub modified: chrono::DateTime<chrono::Utc>,
@@ -167,6 +175,7 @@ pub struct Instance {
     pub force_fullscreen: Option<bool>,
     pub game_resolution: Option<WindowSize>,
     pub hooks: Hooks,
+    pub sandbox: SandboxOverrides,
     pub visible_tabs: InstanceTabVisibility,
 }
 
@@ -310,6 +319,7 @@ pub struct EditInstance {
     )]
     pub game_resolution: Option<Option<WindowSize>>,
     pub hooks: Option<Hooks>,
+    pub sandbox: Option<SandboxOverrides>,
     pub visible_tabs: Option<InstanceTabVisibility>,
 }
 
@@ -336,6 +346,8 @@ impl From<InstanceMetadata> for Instance {
             link: InstanceLink::from_core(metadata.link),
             shared_instance: metadata.shared_instance.map(Into::into),
             quarantined: metadata.quarantined,
+            launch_blocked: metadata.launch_blocked,
+            content_locked: metadata.content_locked,
             update_channel: metadata.instance.update_channel,
             created: metadata.instance.created,
             modified: metadata.instance.modified,
@@ -349,6 +361,7 @@ impl From<InstanceMetadata> for Instance {
             force_fullscreen: metadata.launch_overrides.force_fullscreen,
             game_resolution: metadata.launch_overrides.game_resolution,
             hooks: metadata.launch_overrides.hooks,
+            sandbox: metadata.launch_overrides.sandbox,
             visible_tabs: metadata.launch_overrides.visible_tabs,
         }
     }
@@ -508,9 +521,13 @@ fn edit_to_core(edit_instance: EditInstance) -> Result<CoreEditInstance> {
             force_fullscreen: edit_instance.force_fullscreen,
             game_resolution: edit_instance.game_resolution,
             hooks: edit_instance.hooks,
+            sandbox: edit_instance.sandbox,
             visible_tabs: edit_instance.visible_tabs,
         }),
-        content_set_patch: Some(AppliedContentSetPatch {
+        content_set_patch: (edit_instance.game_version.is_some()
+            || edit_instance.loader.is_some()
+            || edit_instance.loader_version.is_some())
+        .then_some(AppliedContentSetPatch {
             source_kind: None,
             game_version: edit_instance.game_version,
             protocol_version: Some(None),
@@ -690,6 +707,16 @@ pub async fn instance_get_linked_modpack_content(
         cache_behaviour,
     )
     .await?)
+}
+
+#[tauri::command]
+pub async fn instance_get_linked_modpack_content_counts(
+    instance_id: &str,
+) -> Result<HashMap<ProjectType, u32>> {
+    Ok(
+        theseus::instance::get_linked_modpack_content_counts(instance_id)
+            .await?,
+    )
 }
 
 #[tauri::command]
@@ -1141,6 +1168,13 @@ pub async fn instance_get_optimal_jre_key(
 }
 
 #[tauri::command]
+pub async fn instance_get_recommended_java_version(
+    instance_id: &str,
+) -> Result<u32> {
+    Ok(theseus::instance::get_recommended_java_version(instance_id).await?)
+}
+
+#[tauri::command]
 pub async fn instance_check_installed(
     instance_id: &str,
     project_id: &str,
@@ -1528,6 +1562,28 @@ pub async fn instance_share_unlink(instance_id: &str) -> Result<()> {
 }
 
 #[tauri::command]
+pub async fn instance_share_get_relink_preview(
+    instance_id: &str,
+    input: &str,
+) -> Result<theseus::instance::SharedInstanceRelinkPreview> {
+    Ok(theseus::instance::get_shared_instance_relink_preview(
+        instance_id,
+        input,
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn instance_share_relink(
+    instance_id: &str,
+    shared_instance_id: &str,
+) -> Result<()> {
+    theseus::instance::relink_shared_instance(instance_id, shared_instance_id)
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn instance_share_unpublish(instance_id: &str) -> Result<()> {
     theseus::instance::unpublish_shared_instance(instance_id).await?;
     Ok(())
@@ -1567,6 +1623,19 @@ pub async fn instance_set_hidden(
     hidden: bool,
 ) -> Result<()> {
     theseus::instance::set_instance_hidden(instance_id, hidden).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn instance_share_refresh_lock(
+    instance_id: &str,
+) -> Result<theseus::instance::SharedInstanceLockStatus> {
+    Ok(theseus::instance::refresh_shared_instance_lock(instance_id).await?)
+}
+
+#[tauri::command]
+pub async fn instance_share_refresh_locks() -> Result<()> {
+    theseus::instance::refresh_shared_instance_locks().await?;
     Ok(())
 }
 

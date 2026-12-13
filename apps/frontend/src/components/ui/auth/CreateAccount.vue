@@ -1,7 +1,5 @@
 <template>
-	<div
-		class="shadow-card mx-auto flex w-full max-w-[27rem] flex-col gap-6 rounded-2xl border border-solid border-button-bg bg-surface-3 !p-6"
-	>
+	<AuthCard>
 		<h1
 			class="mx-auto my-0 flex w-full justify-center text-center text-2xl font-semibold text-contrast"
 		>
@@ -22,7 +20,7 @@
 				preserve-day
 				:placeholder="formatMessage(messages.dateOfBirthPlaceholder)"
 			/>
-			<Admonition :type="'info'">
+			<Admonition class="shadow-none" :type="'info'">
 				<template #header>
 					<div class="-mb-3 -mt-1 flex flex-col gap-0 text-sm font-normal leading-normal">
 						<div>
@@ -94,7 +92,7 @@
 			{{ formatMessage(messages.completeSignUpButton) }}
 			<RightArrowIcon />
 		</Button>
-	</div>
+	</AuthCard>
 </template>
 
 <script setup lang="ts">
@@ -111,6 +109,7 @@ import {
 } from '@modrinth/ui'
 import { computed, ref } from 'vue'
 
+import AuthCard from '@/components/ui/auth/AuthCard.vue'
 import Turnstile from '@/components/ui/auth/Turnstile.vue'
 
 interface AuthGlobals {

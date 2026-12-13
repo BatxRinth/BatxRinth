@@ -6,7 +6,7 @@ use crate::state::instances::{
 };
 use crate::state::{
     Hooks, InstanceInstallStage, LauncherFeatureVersion, MemorySettings,
-    ModLoader, ReleaseChannel, State, WindowSize,
+    ModLoader, ReleaseChannel, SandboxOverrides, State, WindowSize,
 };
 use anyhow::bail;
 use chrono::{DateTime, Utc};
@@ -83,6 +83,7 @@ pub struct InstanceLaunchOverridesPatch {
     )]
     pub game_resolution: Option<Option<WindowSize>>,
     pub hooks: Option<Hooks>,
+    pub sandbox: Option<SandboxOverrides>,
     pub visible_tabs: Option<InstanceTabVisibility>,
 }
 
@@ -132,7 +133,9 @@ pub(crate) async fn edit_instance(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     if modifies_content
-        && instance_rows::is_instance_quarantined(instance_id, pool).await?
+        && crate::state::get_instance(instance_id, pool)
+            .await?
+            .is_some_and(|metadata| metadata.content_locked)
     {
         bail!(ErrorKind::InputError(
             "content in quarantined instances cannot be changed".to_string(),
@@ -303,6 +306,9 @@ fn apply_launch_overrides_patch(
     }
     if let Some(hooks) = patch.hooks {
         overrides.hooks = hooks;
+    }
+    if let Some(sandbox) = patch.sandbox {
+        overrides.sandbox = sandbox;
     }
     if let Some(visible_tabs) = patch.visible_tabs {
         overrides.visible_tabs = visible_tabs;

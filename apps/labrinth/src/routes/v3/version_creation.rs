@@ -1,4 +1,5 @@
 use super::project_creation::{CreateError, UploadedFile};
+use crate::auth::UserWithScopes;
 use crate::auth::get_user_from_headers;
 use crate::database::PgPool;
 use crate::database::PgTransaction;
@@ -22,9 +23,9 @@ use crate::models::projects::{
 };
 use crate::models::projects::{DependencyType, skip_nulls};
 use crate::models::teams::ProjectPermissions;
-use crate::models::users::User;
 use crate::models::v3::user_limits::UserLimits;
 use crate::queue::session::AuthQueue;
+use crate::routes::v3::projects::mutation::ProjectMutations;
 use crate::search::SearchState;
 use crate::util::MinecraftMeta;
 use crate::util::kafka::KafkaClientState;
@@ -34,8 +35,8 @@ use crate::validate::{ValidationResult, validate_file};
 use actix_multipart::{Field, Multipart};
 use actix_web::web::Data;
 use actix_web::{HttpRequest, HttpResponse, post, web};
+use anyhow::Context as _;
 use chrono::Utc;
-use eyre::WrapErr as _;
 use futures::stream::StreamExt;
 use hex::ToHex;
 use itertools::Itertools;
@@ -139,6 +140,7 @@ pub async fn version_create_route(
     session_queue: Data<AuthQueue>,
     kafka_client: web::Data<KafkaClientState>,
     search_state: Data<SearchState>,
+    mutations: web::Data<ProjectMutations>,
 ) -> Result<HttpResponse, CreateError> {
     version_create(
         minecraft_meta.clone(),
@@ -150,6 +152,7 @@ pub async fn version_create_route(
         session_queue,
         kafka_client,
         search_state,
+        &mutations,
     )
     .await
 }
@@ -164,6 +167,7 @@ pub async fn version_create(
     session_queue: Data<AuthQueue>,
     kafka_client: web::Data<KafkaClientState>,
     search_state: Data<SearchState>,
+    mutations: &ProjectMutations,
 ) -> Result<HttpResponse, CreateError> {
     let mut transaction = client.begin().await?;
     let mut uploaded_files = Vec::new();
@@ -176,8 +180,7 @@ pub async fn version_create(
         &session_queue,
         Scopes::VERSION_CREATE,
     )
-    .await?
-    .1;
+    .await?;
 
     let result = async {
         let (response, project_id, version_id) = version_create_inner(
@@ -220,16 +223,22 @@ pub async fn version_create(
         }
     };
 
-    prepared.commit(transaction, &redis).await?;
-    crate::queue::delphi_scan::publish_new_files(
-        &kafka_client,
-        &delphi_scan_files,
-    )
-    .await;
-    search_state
-        .queue
-        .push_version_changes(project_id.into(), [VersionId::from(version_id)])
-        .await;
+    prepared
+        .commit_with_post_commit(transaction, &redis, mutations, async {
+            crate::queue::delphi_scan::publish_new_files(
+                &kafka_client,
+                &delphi_scan_files,
+            )
+            .await;
+            search_state
+                .queue
+                .push_version_changes(
+                    project_id.into(),
+                    [VersionId::from(version_id)],
+                )
+                .await;
+        })
+        .await?;
     Ok(response)
 }
 
@@ -241,7 +250,7 @@ async fn version_create_inner(
     redis: &RedisPool,
     file_host: &dyn FileHost,
     uploaded_files: &mut Vec<UploadedFile>,
-    user: &User,
+    user: &UserWithScopes,
     pool: &PgPool,
     delphi_scan_files: &mut Vec<models::DBFileId>,
 ) -> Result<(HttpResponse, models::DBProjectId, models::DBVersionId), CreateError>
@@ -305,7 +314,7 @@ async fn version_create_inner(
                 // of the project the version is being added to.
                 let team_member = models::DBTeamMember::get_from_user_id_project(
                     project_id,
-                    user.id.into(),
+                    user.user.id.into(),
                     false,
                     &mut *transaction,
                 )
@@ -321,7 +330,7 @@ async fn version_create_inner(
                 let organization_team_member = if let Some(organization) = &organization {
                     models::DBTeamMember::get_from_user_id(
                         organization.team_id,
-                        user.id.into(),
+                        user.user.id.into(),
                         &mut *transaction,
                     )
                     .await?
@@ -329,8 +338,8 @@ async fn version_create_inner(
                     None
                 };
 
-                let permissions = ProjectPermissions::get_permissions_by_role(
-                    &user.role,
+                let permissions = ProjectPermissions::get_permissions_by_scopes(
+                    user.scopes,
                     &team_member,
                     &organization_team_member,
                 )
@@ -403,7 +412,7 @@ async fn version_create_inner(
                 version_builder = Some(VersionBuilder {
                     version_id: version_id.into(),
                     project_id,
-                    author_id: user.id.into(),
+                    author_id: user.user.id.into(),
                     name: version_create_data.version_title.clone(),
                     version_number: version_create_data.version_number.clone(),
                     changelog: version_create_data.version_body.clone().unwrap_or_default(),
@@ -533,7 +542,7 @@ async fn version_create_inner(
     let response = Version {
         id: builder.version_id.into(),
         project_id: builder.project_id.into(),
-        author_id: user.id,
+        author_id: user.user.id,
         featured: builder.featured,
         name: builder.name.clone(),
         version_number: builder.version_number.clone(),
@@ -664,6 +673,7 @@ pub async fn upload_file_to_version_route(
     session_queue: web::Data<AuthQueue>,
     kafka_client: web::Data<KafkaClientState>,
     search_state: Data<SearchState>,
+    mutations: web::Data<ProjectMutations>,
 ) -> Result<HttpResponse, CreateError> {
     upload_file_to_version(
         minecraft_meta.clone(),
@@ -676,6 +686,7 @@ pub async fn upload_file_to_version_route(
         session_queue,
         kafka_client,
         search_state,
+        &mutations,
     )
     .await
 }
@@ -691,6 +702,7 @@ pub async fn upload_file_to_version(
     session_queue: web::Data<AuthQueue>,
     kafka_client: web::Data<KafkaClientState>,
     search_state: Data<SearchState>,
+    mutations: &ProjectMutations,
 ) -> Result<HttpResponse, CreateError> {
     let mut transaction = client.begin().await?;
     let mut uploaded_files = Vec::new();
@@ -706,8 +718,7 @@ pub async fn upload_file_to_version(
         &session_queue,
         Scopes::VERSION_WRITE,
     )
-    .await?
-    .1;
+    .await?;
 
     let result = async {
         let (response, project_id) = upload_file_to_version_inner(
@@ -751,16 +762,19 @@ pub async fn upload_file_to_version(
         }
     };
 
-    prepared.commit(transaction, &redis).await?;
-    crate::queue::delphi_scan::publish_new_files(
-        &kafka_client,
-        &delphi_scan_files,
-    )
-    .await;
-    search_state
-        .queue
-        .push_version_changes(project_id.into(), [version_id])
-        .await;
+    prepared
+        .commit_with_post_commit(transaction, &redis, mutations, async {
+            crate::queue::delphi_scan::publish_new_files(
+                &kafka_client,
+                &delphi_scan_files,
+            )
+            .await;
+            search_state
+                .queue
+                .push_version_changes(project_id.into(), [version_id])
+                .await;
+        })
+        .await?;
     Ok(response)
 }
 
@@ -774,7 +788,7 @@ async fn upload_file_to_version_inner(
     file_host: &dyn FileHost,
     uploaded_files: &mut Vec<UploadedFile>,
     version_id: models::DBVersionId,
-    user: &User,
+    user: &UserWithScopes,
     delphi_scan_files: &mut Vec<models::DBFileId>,
 ) -> Result<(HttpResponse, models::DBProjectId), CreateError> {
     let mut initial_file_data: Option<InitialFileData> = None;
@@ -815,10 +829,10 @@ async fn upload_file_to_version_inner(
         ));
     }
 
-    if !user.role.is_admin() {
+    if !user.scopes.contains(Scopes::ADMIN_WRITE) {
         let team_member = models::DBTeamMember::get_from_user_id_project(
             version.inner.project_id,
-            user.id.into(),
+            user.user.id.into(),
             false,
             &mut *transaction,
         )
@@ -835,7 +849,7 @@ async fn upload_file_to_version_inner(
         {
             models::DBTeamMember::get_from_user_id(
                 organization.team_id,
-                user.id.into(),
+                user.user.id.into(),
                 &mut *transaction,
             )
             .await?
@@ -843,8 +857,8 @@ async fn upload_file_to_version_inner(
             None
         };
 
-        let permissions = ProjectPermissions::get_permissions_by_role(
-            &user.role,
+        let permissions = ProjectPermissions::get_permissions_by_scopes(
+            user.scopes,
             &team_member,
             &organization_team_member,
         )
@@ -1225,16 +1239,16 @@ pub async fn validate_minecraft_component(
     minecraft_meta: web::Data<MinecraftMeta>,
     component: &exp::minecraft::ModVersion,
     loaders: &[models::loader_item::Loader],
-) -> eyre::Result<()> {
-    eyre::ensure!(
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
         !loaders.is_empty(),
         "Minecraft fields do not apply to the supplied loaders"
     );
-    eyre::ensure!(
+    anyhow::ensure!(
         !component.game_versions.is_empty(),
         "at least one Minecraft game version is required"
     );
-    eyre::ensure!(
+    anyhow::ensure!(
         component.mrpack_loaders.is_empty()
             || loaders.iter().any(|loader| loader.loader == "mrpack"),
         "`mrpack_loaders` requires the `mrpack` loader"
@@ -1242,7 +1256,7 @@ pub async fn validate_minecraft_component(
     minecraft_meta
         .validate_minecraft_versions(&component.game_versions)
         .await
-        .wrap_err("validating minecraft game versions")
+        .context("validating minecraft game versions")
 }
 
 pub async fn create_minecraft_component(
@@ -1252,7 +1266,7 @@ pub async fn create_minecraft_component(
     loaders: &[models::loader_item::Loader],
 ) -> Result<Option<exp::minecraft::ModVersion>, CreateError> {
     let build = async {
-        eyre::ensure!(
+        anyhow::ensure!(
             typed.is_none() || fields.is_empty(),
             "cannot combine typed and flattened Minecraft fields"
         );
@@ -1260,7 +1274,7 @@ pub async fn create_minecraft_component(
         if !applies && typed.is_none() && fields.is_empty() {
             return Ok(None);
         }
-        eyre::ensure!(
+        anyhow::ensure!(
             !fields.contains_key("mrpack_loaders")
                 || loaders.iter().any(|loader| loader.loader == "mrpack"),
             "`mrpack_loaders` requires the `mrpack` loader"
@@ -1276,7 +1290,7 @@ pub async fn create_minecraft_component(
             loaders,
         )
         .await?;
-        eyre::Ok(Some(component))
+        anyhow::Ok(Some(component))
     }
     .await;
     build.map_err(|error| CreateError::InvalidInput(error.to_string()))

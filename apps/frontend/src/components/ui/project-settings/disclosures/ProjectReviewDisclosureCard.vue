@@ -27,7 +27,7 @@ const isToggleLocked = computed(() => !!props.disabled || (!!props.toggleDisable
 
 <template>
 	<section
-		class="overflow-clip rounded-2xl border border-solid border-surface-3 bg-surface-2"
+		class="card-surface overflow-clip border-surface-3 bg-surface-2 shadow-none"
 		:aria-labelledby="titleId"
 	>
 		<div class="flex flex-col gap-3 p-4">
@@ -106,6 +106,6 @@ const isToggleLocked = computed(() => !!props.disabled || (!!props.toggleDisable
 <style scoped>
 .disclosure-details :deep(label.font-semibold.text-contrast),
 .disclosure-details :deep(p.font-semibold.text-contrast) {
-	@apply text-sm text-secondary;
+	@apply text-sm font-medium text-secondary;
 }
 </style>

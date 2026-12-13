@@ -169,11 +169,7 @@
 		</p>
 		<template v-if="isLoading">
 			<div class="flex flex-col gap-3">
-				<div
-					v-for="i in 2"
-					:key="`application-skeleton-${i}`"
-					class="overflow-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3"
-				>
+				<div v-for="i in 2" :key="`application-skeleton-${i}`" class="card-surface overflow-hidden">
 					<div
 						class="flex flex-wrap items-center gap-3 border-0 border-b border-solid border-surface-4 p-4"
 					>
@@ -209,11 +205,7 @@
 			:description="formatMessage(messages.emptyStateDescription)"
 		/>
 		<div v-else class="flex flex-col gap-3">
-			<div
-				v-for="app in usersApps"
-				:key="app.id"
-				class="rounded-2xl border border-solid border-surface-4 bg-surface-3"
-			>
+			<div v-for="app in usersApps" :key="app.id" class="card-surface">
 				<div
 					class="flex flex-wrap items-start justify-between gap-3 border-0 border-b border-solid border-surface-4 p-4"
 				>
@@ -310,6 +302,7 @@
 	</div>
 </template>
 <script setup>
+import { getApiErrorMessage } from '@modrinth/api-client'
 import {
 	CheckIcon,
 	EditIcon,
@@ -354,6 +347,7 @@ import {
 	toggleScope,
 	useScopes,
 } from '~/composables/auth/scopes.ts'
+import { ensurePrivileged, isReauthCancelled, runPrivileged } from '~/composables/reauth.ts'
 
 const { data: globals } = useGlobals()
 
@@ -593,7 +587,8 @@ const {
 	enabled: computed(() => !!auth.value?.user?.id),
 })
 
-function openCreateApp() {
+async function openCreateApp() {
+	if (!(await ensurePrivileged())) return
 	name.value = null
 	icon.value = null
 	scopesVal.value = BigInt(0)
@@ -689,24 +684,28 @@ async function createApp() {
 	startLoading()
 	loading.value = true
 	try {
-		const createdAppInfo = await client.labrinth.oauth_internal.createApp({
-			name: name.value,
-			max_scopes: Number(scopesVal.value),
-			redirect_uris: redirectUris.value,
+		await runPrivileged(async () => {
+			const createdAppInfo = await client.labrinth.oauth_internal.createApp({
+				name: name.value,
+				max_scopes: Number(scopesVal.value),
+				redirect_uris: redirectUris.value,
+			})
+
+			createdApps.value.push(createdAppInfo)
+
+			setForm(null)
+			appModal.value.hide()
+
+			await refresh()
 		})
-
-		createdApps.value.push(createdAppInfo)
-
-		setForm(null)
-		appModal.value.hide()
-
-		await refresh()
 	} catch (err) {
-		addNotification({
-			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
-			type: 'error',
-		})
+		if (!isReauthCancelled(err)) {
+			addNotification({
+				title: formatMessage(commonMessages.errorNotificationTitle),
+				text: getApiErrorMessage(err),
+				type: 'error',
+			})
+		}
 	}
 	loading.value = false
 	stopLoading()
@@ -768,7 +767,7 @@ async function editApp() {
 	} catch (err) {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	}
@@ -788,7 +787,7 @@ async function removeApp() {
 	} catch (err) {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	}

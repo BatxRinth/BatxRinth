@@ -1,4 +1,5 @@
 use super::ApiError;
+use crate::auth::UserWithScopes;
 use crate::auth::checks::{
     filter_visible_versions, is_visible_project, is_visible_version,
 };
@@ -9,10 +10,10 @@ use crate::database::models::{DBProject, DBVersion};
 use crate::database::{PgPool, ReadOnlyPgPool};
 use crate::models::pats::Scopes;
 use crate::models::projects::{DependencyType, Version, VersionType};
-use crate::models::users::User;
 use crate::queue::session::AuthQueue;
 use crate::util::error::ApiContext as _;
 use actix_web::{HttpRequest, post, web};
+use anyhow::anyhow;
 use ariadne::ids::base62_impl::parse_base62;
 use async_trait::async_trait;
 use modrinth_content_management::{
@@ -56,7 +57,6 @@ pub async fn resolve_content(
         Scopes::PROJECT_READ | Scopes::VERSION_READ,
     )
     .await
-    .map(|x| x.1)
     .ok();
     let cache_public_result = user_option.is_none();
     let mut provider = LabrinthContentProvider {
@@ -81,7 +81,7 @@ pub async fn resolve_content(
             .await
     }
     .map_err(resolve_error_to_api)
-    .wrap_api_err("executing `modrinth_content_management::resolve_content`")?;
+    .api_context("executing `modrinth_content_management::resolve_content`")?;
 
     Ok(web::Json(plan))
 }
@@ -90,7 +90,7 @@ struct LabrinthContentProvider<'a> {
     pool: &'a PgPool,
     ro_pool: &'a ReadOnlyPgPool,
     redis: &'a RedisPool,
-    user_option: &'a Option<User>,
+    user_option: &'a Option<UserWithScopes>,
     trace: ResolveContentTrace,
 }
 
@@ -576,7 +576,7 @@ fn parse_version_id(version_id: &str) -> Option<DBVersionId> {
 
 async fn visible_versions(
     versions: Vec<VersionQueryResult>,
-    user_option: &Option<User>,
+    user_option: &Option<UserWithScopes>,
     ro_pool: &ReadOnlyPgPool,
     redis: &RedisPool,
 ) -> Result<Vec<Version>, ApiError> {
@@ -652,33 +652,31 @@ fn resolve_provider_error(error: impl std::fmt::Display) -> ResolveError {
 
 fn resolve_error_to_api(error: ResolveError) -> ApiError {
     match error {
-        ResolveError::UnknownContentType(content_type) => ApiError::Request(
-            eyre::eyre!("unknown content type `{content_type}`"),
-        ),
+        ResolveError::UnknownContentType(content_type) => {
+            ApiError::Request(anyhow!("unknown content type `{content_type}`"))
+        }
         ResolveError::ConflictingProjectVersions {
             project_id,
             before,
             after,
-        } => ApiError::Request(eyre::eyre!(
+        } => ApiError::Request(anyhow!(
             "project `{project_id}` has conflicting versions `{before}` and `{after}`"
         )),
-        ResolveError::Provider(message) => {
-            ApiError::Internal(eyre::eyre!(message))
+        ResolveError::Provider(message) => ApiError::Internal(anyhow!(message)),
+        ResolveError::ProjectNotFound(project_id) => {
+            ApiError::Request(anyhow!("project `{project_id}` was not found"))
         }
-        ResolveError::ProjectNotFound(project_id) => ApiError::Request(
-            eyre::eyre!("project `{project_id}` was not found"),
-        ),
-        ResolveError::VersionNotFound(version_id) => ApiError::Request(
-            eyre::eyre!("version `{version_id}` was not found"),
-        ),
+        ResolveError::VersionNotFound(version_id) => {
+            ApiError::Request(anyhow!("version `{version_id}` was not found"))
+        }
         ResolveError::VersionProjectMismatch {
             version_id,
             project_id,
-        } => ApiError::Request(eyre::eyre!(
+        } => ApiError::Request(anyhow!(
             "version `{version_id}` does not belong to project `{project_id}`"
         )),
         ResolveError::NoCompatibleVersion(project_id) => {
-            ApiError::Request(eyre::eyre!(
+            ApiError::Request(anyhow!(
                 "no compatible version was found for project `{project_id}`"
             ))
         }

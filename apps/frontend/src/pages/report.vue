@@ -103,7 +103,7 @@
 						</div>
 					</div>
 				</div>
-				<div class="card-shadow flex flex-col gap-4 rounded-xl bg-bg-raised p-6">
+				<div class="card-surface flex flex-col gap-4 rounded-xl border-0 p-6">
 					<template v-if="!prefilled || !currentItemValid">
 						<div class="flex flex-col gap-2">
 							<span class="text-lg font-semibold text-contrast">
@@ -435,7 +435,7 @@ const canSubmit = computed(() => {
 		reportItem.value !== '' &&
 		reportItemID.value !== '' &&
 		reportType.value !== '' &&
-		reportBody.value !== ''
+		reportBody.value.trim() !== ''
 	)
 })
 
@@ -456,7 +456,7 @@ const submissionValidation = () => {
 		throw new Error('Please select a report type')
 	}
 
-	if (reportBody.value === '') {
+	if (reportBody.value.trim() === '') {
 		throw new Error('Please enter a report body')
 	}
 

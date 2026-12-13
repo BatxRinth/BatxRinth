@@ -15,7 +15,7 @@
 			:header="`${auth.user.email ? formatMessage(messages.changeEmailHeaderChange) : formatMessage(messages.changeEmailHeaderAdd)}`"
 		>
 			<div class="flex flex-col gap-6">
-				<Admonition type="info">
+				<Admonition class="shadow-none" type="info">
 					{{ formatMessage(messages.emailNotPublicNotice) }}
 				</Admonition>
 				<div class="flex flex-col gap-2.5">
@@ -179,7 +179,7 @@
 						<label
 							id="remove-two-factor-label"
 							for="two-factor-code"
-							class="text-md font-semibold text-contrast"
+							class="text-md text-center font-semibold text-contrast"
 						>
 							{{ formatMessage(messages.twoFactorEnterCodeLabel) }}
 						</label>
@@ -187,6 +187,7 @@
 							id="two-factor-code"
 							ref="removeTwoFactorCodeInput"
 							v-model="twoFactorCode"
+							class="mx-auto"
 							allow-backup-code
 							:error="twoFactorIncorrect"
 							:readonly="twoFactorSubmitting"
@@ -199,14 +200,14 @@
 							@update:model-value="twoFactorIncorrect = false"
 							@keydown.enter.prevent="removeTwoFactor()"
 						/>
-						<span id="remove-two-factor-description" class="label__description">{{
-							formatMessage(messages.twoFactorEnterCodeDescription)
-						}}</span>
+						<span id="remove-two-factor-description" class="label__description text-center">
+							{{ formatMessage(messages.twoFactorEnterCodeDescription) }}
+						</span>
 						<p
 							v-if="twoFactorIncorrect"
 							id="remove-two-factor-error"
 							role="alert"
-							class="known-errors m-0"
+							class="known-errors m-0 text-center"
 						>
 							{{ formatMessage(messages.twoFactorIncorrectError) }}
 						</p>
@@ -349,7 +350,12 @@
 			:header="formatMessage(messages.manageProvidersModalHeader)"
 		>
 			<div class="flex flex-col gap-4">
-				<Table :columns="manageProvidersColumns" :data="authProviders" row-key="id">
+				<Table
+					class="shadow-none"
+					:columns="manageProvidersColumns"
+					:data="authProviders"
+					row-key="id"
+				>
 					<template #cell-provider="{ row }">
 						<span class="inline-flex items-center gap-1.5">
 							<component :is="row.icon" class="size-5" />
@@ -367,6 +373,7 @@
 						<ButtonLink
 							v-else
 							:href="`${getAuthUrl(row.id, '/settings/account')}&token=${auth.token}`"
+							@click.prevent="linkProvider(row.id)"
 						>
 							<ExternalIcon /> {{ formatMessage(messages.providerAddButton) }}
 						</ButtonLink>
@@ -415,7 +422,7 @@
 					}}</span>
 				</label>
 				<div>
-					<Button @click="$refs.changeEmailModal.show()">
+					<Button @click="openChangeEmail">
 						<template v-if="auth.user.email">
 							<EditIcon />
 							{{ formatMessage(messages.changeEmailButton) }}
@@ -442,17 +449,7 @@
 					</span>
 				</label>
 				<div>
-					<Button
-						@click="
-							() => {
-								oldPassword = ''
-								newPassword = ''
-								confirmNewPassword = ''
-								removePasswordMode = false
-								$refs.managePasswordModal.show()
-							}
-						"
-					>
+					<Button @click="openPasswordModal">
 						<KeyIcon />
 						<template v-if="auth.user.has_password">{{
 							formatMessage(messages.changePasswordButton)
@@ -487,7 +484,7 @@
 					}}</span>
 				</label>
 				<div>
-					<Button @click="$refs.manageProvidersModal.show()">
+					<Button @click="openManageProviders">
 						<SettingsIcon /> {{ formatMessage(messages.manageProvidersButton) }}
 					</Button>
 				</div>
@@ -515,7 +512,7 @@
 		<section id="delete-account" class="universal-card">
 			<h2>{{ formatMessage(messages.deleteAccountSectionTitle) }}</h2>
 			<p>{{ formatMessage(messages.deleteAccountSectionDescription) }}</p>
-			<Button type="colored" color="red" native-type="button" @click="$refs.modal_confirm.show()">
+			<Button type="colored" color="red" native-type="button" @click="openDeleteAccount">
 				<TrashIcon />
 				{{ formatMessage(messages.deleteAccountButton) }}
 			</Button>
@@ -524,6 +521,7 @@
 </template>
 
 <script setup>
+import { getApiErrorMessage } from '@modrinth/api-client'
 import {
 	CheckIcon,
 	DownloadIcon,
@@ -565,9 +563,15 @@ import { computed, nextTick, watch } from 'vue'
 
 import PasskeySettings from '~/components/ui/auth/PasskeySettings.vue'
 import TwoFactorAuthCodeInput from '~/components/ui/auth/TwoFactorAuthCodeInput.vue'
-import { forgetStoredAccount } from '~/composables/accounts.ts'
+import { forgetStoredAccount, isSessionYoung } from '~/composables/accounts.ts'
 import { getAuthUrl, removeAuthProvider } from '~/composables/auth.ts'
 import { useAuthCookie } from '~/composables/auth-cookie.ts'
+import {
+	ensurePrivileged,
+	isReauthCancelled,
+	requestReauth,
+	runPrivileged,
+} from '~/composables/reauth.ts'
 
 definePageMeta({
 	middleware: 'auth',
@@ -879,7 +883,25 @@ const messages = defineMessages({
 })
 
 const changeEmailModal = ref()
+const manageProvidersModal = ref()
+const modal_confirm = ref()
 const email = ref(auth.value.user.email)
+
+async function openChangeEmail() {
+	if (!(await ensurePrivileged(Boolean(auth.value.user.email)))) return
+	changeEmailModal.value.show()
+}
+
+async function openManageProviders() {
+	if (!(await ensurePrivileged())) return
+	manageProvidersModal.value.show()
+}
+
+async function openDeleteAccount() {
+	if (!(await ensurePrivileged())) return
+	modal_confirm.value.show()
+}
+
 async function saveEmail() {
 	if (!email.value) {
 		return
@@ -887,28 +909,50 @@ async function saveEmail() {
 
 	startLoading()
 	try {
-		await useBaseFetch(`auth/email`, {
-			method: 'PATCH',
-			body: {
-				email: email.value,
-			},
-		})
+		await runPrivileged(async () => {
+			await useBaseFetch(`auth/email`, {
+				method: 'PATCH',
+				body: {
+					email: email.value,
+				},
+			})
+		}, Boolean(auth.value.user.email))
 		changeEmailModal.value.hide()
 		await useAuth(auth.value.token)
 	} catch (err) {
-		addNotification({
-			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
-			type: 'error',
-		})
+		if (!isReauthCancelled(err)) {
+			addNotification({
+				title: formatMessage(commonMessages.errorNotificationTitle),
+				text: getApiErrorMessage(err),
+				type: 'error',
+			})
+		}
 	}
 	stopLoading()
+}
+
+async function linkProvider(provider) {
+	const url = getAuthUrl(provider, '/settings/account')
+	if (isSessionYoung(auth.value.token) !== true) {
+		try {
+			await requestReauth()
+		} catch (error) {
+			if (isReauthCancelled(error)) {
+				return
+			}
+			throw error
+		}
+	}
+	window.location.href = `${url}&token=${auth.value.token}`
 }
 
 async function handleRemoveAuthProvider(provider) {
 	try {
 		await removeAuthProvider(provider)
 	} catch (error) {
+		if (isReauthCancelled(error)) {
+			return
+		}
 		handleError(error)
 	}
 }
@@ -918,6 +962,16 @@ const removePasswordMode = ref(false)
 const oldPassword = ref('')
 const newPassword = ref('')
 const confirmNewPassword = ref('')
+
+async function openPasswordModal() {
+	if (!(await ensurePrivileged())) return
+	oldPassword.value = ''
+	newPassword.value = ''
+	confirmNewPassword.value = ''
+	removePasswordMode.value = false
+	managePasswordModal.value.show()
+}
+
 async function savePassword() {
 	if (newPassword.value !== confirmNewPassword.value) {
 		return
@@ -925,21 +979,25 @@ async function savePassword() {
 
 	startLoading()
 	try {
-		await useBaseFetch(`auth/password`, {
-			method: 'PATCH',
-			body: {
-				old_password: auth.value.user.has_password ? oldPassword.value : null,
-				new_password: removePasswordMode.value ? null : newPassword.value,
-			},
+		await runPrivileged(async () => {
+			await useBaseFetch(`auth/password`, {
+				method: 'PATCH',
+				body: {
+					old_password: auth.value.user.has_password ? oldPassword.value : null,
+					new_password: removePasswordMode.value ? null : newPassword.value,
+				},
+			})
 		})
 		managePasswordModal.value.hide()
 		await useAuth(auth.value.token)
 	} catch (err) {
-		addNotification({
-			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
-			type: 'error',
-		})
+		if (!isReauthCancelled(err)) {
+			addNotification({
+				title: formatMessage(commonMessages.errorNotificationTitle),
+				text: getApiErrorMessage(err),
+				type: 'error',
+			})
+		}
 	}
 	stopLoading()
 }
@@ -952,6 +1010,7 @@ const twoFactorCodeInput = ref()
 const removeTwoFactorCodeInput = ref()
 const twoFactorSubmitting = ref(false)
 async function showTwoFactorModal() {
+	if (!(await ensurePrivileged())) return
 	twoFactorStep.value = 0
 	twoFactorCode.value = ''
 	twoFactorIncorrect.value = false
@@ -968,16 +1027,22 @@ async function showTwoFactorModal() {
 
 	startLoading()
 	try {
-		const res = await useBaseFetch('auth/2fa/get_secret', {
-			method: 'POST',
-		})
+		await runPrivileged(async () => {
+			const res = await useBaseFetch('auth/2fa/get_secret', {
+				method: 'POST',
+			})
 
-		twoFactorSecret.value = res.secret
-		twoFactorFlow.value = res.flow
+			twoFactorSecret.value = res.secret
+			twoFactorFlow.value = res.flow
+		})
 	} catch (err) {
+		stopLoading()
+		if (isReauthCancelled(err)) {
+			return
+		}
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	}
@@ -1006,19 +1071,23 @@ async function verifyTwoFactorCode() {
 	twoFactorIncorrect.value = false
 	startLoading()
 	try {
-		const res = await useBaseFetch('auth/2fa', {
-			method: 'POST',
-			body: {
-				code: twoFactorCode.value ? twoFactorCode.value : '',
-				flow: twoFactorFlow.value,
-			},
-		})
+		await runPrivileged(async () => {
+			const res = await useBaseFetch('auth/2fa', {
+				method: 'POST',
+				body: {
+					code: twoFactorCode.value ? twoFactorCode.value : '',
+					flow: twoFactorFlow.value,
+				},
+			})
 
-		backupCodes.value = res.backup_codes
-		twoFactorStep.value = 2
+			backupCodes.value = res.backup_codes
+			twoFactorStep.value = 2
+		})
 		await useAuth(auth.value.token)
-	} catch {
-		twoFactorIncorrect.value = true
+	} catch (err) {
+		if (!isReauthCancelled(err)) {
+			twoFactorIncorrect.value = true
+		}
 	} finally {
 		twoFactorSubmitting.value = false
 		stopLoading()
@@ -1031,16 +1100,20 @@ async function removeTwoFactor() {
 	twoFactorIncorrect.value = false
 	startLoading()
 	try {
-		await useBaseFetch('auth/2fa', {
-			method: 'DELETE',
-			body: {
-				code: twoFactorCode.value ? twoFactorCode.value.toString() : '',
-			},
+		await runPrivileged(async () => {
+			await useBaseFetch('auth/2fa', {
+				method: 'DELETE',
+				body: {
+					code: twoFactorCode.value ? twoFactorCode.value.toString() : '',
+				},
+			})
 		})
 		manageTwoFactorModal.value.hide()
 		await useAuth(auth.value.token)
-	} catch {
-		twoFactorIncorrect.value = true
+	} catch (err) {
+		if (!isReauthCancelled(err)) {
+			twoFactorIncorrect.value = true
+		}
 	} finally {
 		twoFactorSubmitting.value = false
 		stopLoading()
@@ -1095,13 +1168,19 @@ const manageProvidersColumns = computed(() => [
 async function deleteAccount() {
 	startLoading()
 	try {
-		await useBaseFetch(`user/${auth.value.user.id}`, {
-			method: 'DELETE',
+		await runPrivileged(async () => {
+			await useBaseFetch(`user/${auth.value.user.id}`, {
+				method: 'DELETE',
+			})
 		})
 	} catch (err) {
+		if (isReauthCancelled(err)) {
+			stopLoading()
+			return
+		}
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	}
@@ -1131,7 +1210,7 @@ async function exportData() {
 	} catch (err) {
 		addNotification({
 			title: formatMessage(commonMessages.errorNotificationTitle),
-			text: err.data ? err.data.description : err,
+			text: getApiErrorMessage(err),
 			type: 'error',
 		})
 	}
